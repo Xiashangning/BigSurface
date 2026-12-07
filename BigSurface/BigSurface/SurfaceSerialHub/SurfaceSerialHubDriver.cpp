@@ -483,7 +483,9 @@ IOReturn SurfaceSerialHubDriver::sendEventCommand(SurfaceSerialEventRegistryType
     payload.target_category = tc;
     payload.instance_id = iid;
     payload.request_id = tc;
-    payload.flags = SSH_EVENT_FLAG_SEQUENCED;
+    const bool touchpad = type == SurfaceSerialEventHostManagedV2 &&
+                      tc == SSH_TC_HID && iid == SurfaceTouchpadDevice;
+    payload.flags = touchpad ? 0 : SSH_EVENT_FLAG_SEQUENCED;
     
     UInt8 ret;
     UInt8 cid = enable ? event_conf[type].cid_enable : event_conf[type].cid_disable;
