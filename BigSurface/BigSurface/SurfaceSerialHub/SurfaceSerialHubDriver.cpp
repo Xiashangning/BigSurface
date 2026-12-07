@@ -485,7 +485,7 @@ IOReturn SurfaceSerialHubDriver::sendEventCommand(SurfaceSerialEventRegistryType
     payload.request_id = tc;
     payload.flags = SSH_EVENT_FLAG_SEQUENCED;
     
-    UInt8 ret;
+    UInt8 ret = 0xff;
     UInt8 cid = enable ? event_conf[type].cid_enable : event_conf[type].cid_disable;
     if (getResponse(event_conf[type].target_category, event_conf[type].target_id, 0, cid, reinterpret_cast<UInt8 *>(&payload), sizeof(SurfaceSerialEventData), true, &ret, 1) != kIOReturnSuccess || ret != 0) {
         LOG("Unexpected response from event-%sable request", enable ? "en" : "dis");
@@ -668,10 +668,13 @@ IOReturn SurfaceSerialHubDriver::setPowerState(unsigned long whichState, IOServi
         return kIOReturnInvalid;
     if (whichState == 0) {
         if (awake) {
-            UInt8 ret;
-            if (getResponse(SSH_TC_SAM, SSH_TID_PRIMARY, 0, SSH_CID_SAM_DISPLAY_OFF, nullptr, 0, true, &ret, 1) != kIOReturnSuccess || ret != 0)
+            UInt8 ret = 0xff;
+            IOReturn status = getResponse(SSH_TC_SAM, SSH_TID_PRIMARY, 0, SSH_CID_SAM_DISPLAY_OFF, nullptr, 0, true, &ret, 1);
+            if (status != kIOReturnSuccess || ret != 0)
                 DBG_LOG("Unexpected response from display-off notification");
-            if (getResponse(SSH_TC_SAM, SSH_TID_PRIMARY, 0, SSH_CID_SAM_D0_EXIT, nullptr, 0, true, &ret, 1) != kIOReturnSuccess || ret != 0)
+            ret = 0xff;
+            status = getResponse(SSH_TC_SAM, SSH_TID_PRIMARY, 0, SSH_CID_SAM_D0_EXIT, nullptr, 0, true, &ret, 1);
+            if (status != kIOReturnSuccess || ret != 0)
                 DBG_LOG("Unexpected response from d0-exit notification");
             uart_interrupt->disable();
             awake = false;
@@ -682,11 +685,45 @@ IOReturn SurfaceSerialHubDriver::setPowerState(unsigned long whichState, IOServi
         if (!awake) {
             uart_interrupt->enable();
             awake = true;
-            UInt8 ret;
-            if (getResponse(SSH_TC_SAM, SSH_TID_PRIMARY, 0, SSH_CID_SAM_D0_ENTRY, nullptr, 0, true, &ret, 1) != kIOReturnSuccess || ret != 0)
+            UInt8 ret = 0xff;
+            IOReturn status = getResponse(SSH_TC_SAM, SSH_TID_PRIMARY, 0, SSH_CID_SAM_D0_ENTRY, nullptr, 0, true, &ret, 1);
+            const bool d0Ready = status == kIOReturnSuccess && ret == 0;
+            if (!d0Ready)
                 DBG_LOG("Unexpected response from D0-entry notification, ret=%x", ret);
-            if (getResponse(SSH_TC_SAM, SSH_TID_PRIMARY, 0, SSH_CID_SAM_DISPLAY_ON, nullptr, 0, true, &ret, 1) != kIOReturnSuccess || ret != 0)
+            ret = 0xff;
+            status = getResponse(SSH_TC_SAM, SSH_TID_PRIMARY, 0, SSH_CID_SAM_DISPLAY_ON, nullptr, 0, true, &ret, 1);
+            const bool displayReady = status == kIOReturnSuccess && ret == 0;
+            if (!displayReady)
                 DBG_LOG("Unexpected response from display-on notification, ret=%x", ret);
+
+            bool keyboardRegistered = false;
+            bool touchpadRegistered = false;
+            bool batteryRegistered = false;
+            EventHandler *h;
+            qe_foreach_element(h, &event_handler_lists[SSH_TC_HID], entry) {
+                if (hid_nub && h->client == hid_nub) {
+                    keyboardRegistered |= h->target_iid == SurfaceKeyboardDevice;
+                    touchpadRegistered |= h->target_iid == SurfaceTouchpadDevice;
+                }
+            }
+            qe_foreach_element(h, &event_handler_lists[SSH_TC_BAT], entry) {
+                if (battery_nub && h->client == battery_nub && h->target_iid == 0)
+                    batteryRegistered = true;
+            }
+            if (d0Ready && displayReady && keyboardRegistered && touchpadRegistered) {
+                const IOReturn keyboardStatus = sendEventCommand(SurfaceSerialEventHostManagedV2,
+                                                  SSH_TC_HID, SurfaceKeyboardDevice, true);
+                const IOReturn touchpadStatus = sendEventCommand(SurfaceSerialEventHostManagedV2,
+                                                  SSH_TC_HID, SurfaceTouchpadDevice, true);
+                IOReturn batteryStatus = kIOReturnSuccess;
+                if (batteryRegistered)
+                    batteryStatus = sendEventCommand(SurfaceSerialEventHostManagedV1,
+                                                     SSH_TC_BAT, 0, true);
+                if (keyboardStatus != kIOReturnSuccess || touchpadStatus != kIOReturnSuccess ||
+                    batteryStatus != kIOReturnSuccess)
+                    LOG("Failed to restore one or more SAM event subscriptions after wake");
+            }
+
             DBG_LOG("Woke up");
         }
     }
