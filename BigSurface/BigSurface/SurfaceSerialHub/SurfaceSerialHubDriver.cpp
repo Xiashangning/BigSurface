@@ -484,8 +484,7 @@ IOReturn SurfaceSerialHubDriver::sendEventCommand(SurfaceSerialEventRegistryType
     payload.instance_id = iid;
     payload.request_id = tc;
     payload.flags = SSH_EVENT_FLAG_SEQUENCED;
-
-    // Treat a missing one-byte registration reply as a failure.
+    
     UInt8 ret = 0xff;
     UInt8 cid = enable ? event_conf[type].cid_enable : event_conf[type].cid_disable;
     if (getResponse(event_conf[type].target_category, event_conf[type].target_id, 0, cid, reinterpret_cast<UInt8 *>(&payload), sizeof(SurfaceSerialEventData), true, &ret, 1) != kIOReturnSuccess || ret != 0) {
@@ -697,9 +696,6 @@ IOReturn SurfaceSerialHubDriver::setPowerState(unsigned long whichState, IOServi
             if (!displayReady)
                 DBG_LOG("Unexpected response from display-on notification, ret=%x", ret);
 
-            // Restore existing modern HID and battery subscriptions after resume
-            // from the hub PM callback, not from the child HID callback.
-            // Snapshot local registrations before any blocking request.
             bool keyboardRegistered = false;
             bool touchpadRegistered = false;
             bool batteryRegistered = false;
